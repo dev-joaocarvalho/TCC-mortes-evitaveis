@@ -12,8 +12,9 @@ venv/
 .env
 .venv/
 
-# Streamlit
-.streamlit/
+# Streamlit (o tema em config.toml é versionado; segredos não)
+.streamlit/*
+!.streamlit/config.toml
 
 # IDEs
 .vscode/
