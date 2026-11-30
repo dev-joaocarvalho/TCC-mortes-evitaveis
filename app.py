@@ -7,6 +7,7 @@ Orientador: Prof. Cristiano Lehrer
 """
 
 import os
+import textwrap
 from pathlib import Path
 
 import numpy as np
@@ -32,8 +33,22 @@ COR_DESCE   = "#22c55e"
 
 
 def grafico(fig) -> None:
-    """Exibe um gráfico Plotly com números no formato brasileiro (vírgula decimal)."""
+    """Exibe um gráfico Plotly com vírgula decimal e sem cortar rótulos nas bordas."""
     fig.update_layout(separators=",.")
+    if fig.layout.title.text is None and fig.layout.margin.t is None:
+        fig.update_layout(margin=dict(t=40))
+    fig.update_traces(cliponaxis=False, selector=dict(type="bar"))
+    fig.update_traces(cliponaxis=False, selector=dict(type="scatter"))
+
+    # Barras com rótulo por fora: abre espaço no eixo de valores para o rótulo caber.
+    barras = [t for t in fig.data if t.type == "bar" and t.textposition == "outside"]
+    if barras and fig.layout.barmode != "stack":
+        horizontal = barras[0].orientation == "h"
+        eixo = fig.layout.xaxis if horizontal else fig.layout.yaxis
+        if eixo.range is None:
+            valores = [float(v) for t in barras for v in (t.x if horizontal else t.y) if v is not None]
+            if valores and min(valores) >= 0:
+                eixo.range = [0, max(valores) * (1.3 if horizontal else 1.15)]
     st.plotly_chart(fig, use_container_width=True)
 
 
@@ -415,7 +430,6 @@ if pagina == "🏠 Comece aqui":
 </div>
 """, unsafe_allow_html=True)
 
-    st.markdown("### O projeto em 1 minuto")
     st.markdown(
         "Algumas mortes **não deveriam acontecer**: são as chamadas **mortes evitáveis**, que poderiam "
         "ser prevenidas com vacinação, diagnóstico precoce, tratamento adequado e um bom pré-natal no SUS. "
@@ -907,11 +921,11 @@ elif pagina == "📊 Panorama Nacional":
         fig_par = go.Figure()
         fig_par.add_trace(go.Bar(
             name="Taxa bruta /100k", x=ord_reg2["regiao_nome"], y=ord_reg2["taxa_bruta"],
-            marker_color=COR_NEUTRA, text=ord_reg2["taxa_bruta"].round(1), textposition="outside",
+            marker_color=COR_NEUTRA, texttemplate="%{y:.1f}", textposition="outside",
         ))
         fig_par.add_trace(go.Bar(
             name="Taxa padronizada /100k", x=ord_reg2["regiao_nome"], y=ord_reg2["taxa_padronizada"],
-            marker_color=COR_PRIM, text=ord_reg2["taxa_padronizada"].round(1), textposition="outside",
+            marker_color=COR_PRIM, texttemplate="%{y:.1f}", textposition="outside",
         ))
         fig_par.update_layout(
             barmode="group", height=360,
@@ -950,11 +964,15 @@ elif pagina == "📊 Panorama Nacional":
                 mode="lines+markers+text",
                 marker=dict(size=14, color=COR_PRIM),
                 line=dict(width=3, color=COR_PRIM),
-                text=tendencia["taxa_media"].round(1),
+                texttemplate="%{y:.1f}",
                 textposition="top center",
                 fill="tozeroy", fillcolor="rgba(37,99,235,0.08)",
             ))
-            fig_tend.update_layout(height=290, yaxis_title="Taxa padronizada /100k")
+            fig_tend.update_layout(
+                height=290, yaxis_title="Taxa padronizada /100k",
+                xaxis=dict(type="category", range=[-0.4, len(tendencia) - 0.6]),
+                yaxis=dict(range=[0, float(tendencia["taxa_media"].max()) * 1.2]),
+            )
             grafico(fig_tend)
             _t = tendencia.set_index("ANO")["taxa_media"]
             como_ler(
@@ -966,13 +984,15 @@ elif pagina == "📊 Panorama Nacional":
     with col_c:
         st.subheader("Taxa padronizada por cluster")
         if not perfil.empty and "taxa_padronizada" in perfil.columns:
+            df_cl = perfil.assign(rotulo=perfil["label"].map(
+                lambda t: "<br>".join([t.split(" — ")[0]] + textwrap.wrap(t.split(" — ")[-1], 12, break_long_words=False))))
             fig_cl = px.bar(
-                perfil, x="label", y="taxa_padronizada", color="label",
+                df_cl, x="rotulo", y="taxa_padronizada", color="label",
                 color_discrete_map={v: CLUSTER_CORES[k] for k, v in CLUSTER_LABELS.items()},
-                labels={"taxa_padronizada":"Taxa padronizada /100k","label":""},
+                labels={"taxa_padronizada":"Taxa padronizada /100k","rotulo":""},
                 text_auto=".1f",
             )
-            fig_cl.update_layout(showlegend=False, height=290)
+            fig_cl.update_layout(showlegend=False, height=290, xaxis_tickangle=0)
             fig_cl.update_traces(textposition="outside")
             grafico(fig_cl)
             como_ler(
@@ -994,8 +1014,21 @@ elif pagina == "📊 Panorama Nacional":
             labels={"IDHM":"IDH Municipal","taxa_padronizada":"Taxa padronizada /100k",
                     "label":"Cluster","n_municipios":"Nº municípios"},
         )
-        fig_sc.update_traces(textposition="top center", textfont_size=10)
-        fig_sc.update_layout(showlegend=False, height=360)
+        # Nomes dos pontos das pontas alinhados para dentro, para não saírem do quadro em telas estreitas
+        _xmin, _xmax = perfil["IDHM"].min(), perfil["IDHM"].max()
+        for _tr in fig_sc.data:
+            _x = float(_tr.x[0])
+            _tr.textposition = ("top right" if _x == _xmin else
+                                "top left" if _x == _xmax else "top center")
+        fig_sc.update_traces(textfont_size=10)
+        _fx = (perfil["IDHM"].max() - perfil["IDHM"].min()) * 0.3
+        _fy = (perfil["taxa_padronizada"].max() - perfil["taxa_padronizada"].min()) * 0.25
+        fig_sc.update_layout(
+            showlegend=False, height=380,
+            xaxis=dict(range=[perfil["IDHM"].min() - _fx, perfil["IDHM"].max() + _fx]),
+            yaxis=dict(range=[perfil["taxa_padronizada"].min() - _fy,
+                              perfil["taxa_padronizada"].max() + _fy]),
+        )
         grafico(fig_sc)
         st.caption("Cada ponto representa um cluster. Tamanho proporcional ao número de municípios.")
         como_ler(
@@ -1119,12 +1152,12 @@ elif pagina == "🗺️ Perfis Municipais":
         st.subheader("Peso da morte materna em cada perfil")
         if not lbce.empty and "morte_materna" in lbce.columns:
             df_mat = lbce[["CLUSTER", "morte_materna"]].copy()
-            curto = {k: v.replace(" — ", " · ") for k, v in CLUSTER_LABELS.items()}
+            curto = {k: v.replace(" — ", "<br>") for k, v in CLUSTER_LABELS.items()}
             df_mat["label"] = df_mat["CLUSTER"].map(curto)
             fig_mat = px.bar(
                 df_mat, x="morte_materna", y="label", orientation="h", color="label",
                 color_discrete_map={curto[k]: CLUSTER_CORES[k] for k in CLUSTER_LABELS},
-                labels={"morte_materna": "% das mortes evitáveis do grupo", "label": ""},
+                labels={"morte_materna": "% das mortes evitáveis", "label": ""},
                 text="morte_materna",
             )
             fig_mat.update_traces(texttemplate="%{text:.2f}%", textposition="outside", cliponaxis=False)
@@ -1211,7 +1244,7 @@ elif pagina == "🗺️ Perfis Municipais":
     with col_d:
         st.subheader("Radar comparativo — todos os clusters")
         cats   = ["taxa_padronizada","IDHM","GINI","T_AGUA","ESPVIDA"]
-        labels = ["Taxa padronizada","IDH-M","Gini","Água (%)","Esp. de vida"]
+        labels = ["Taxa<br>padronizada","IDH-M","Gini","Água (%)","Esp. de vida"]
         cats_ok = [c for c in cats if c in perfil.columns]
         if len(cats_ok) >= 3:
             fig_rad = go.Figure()
@@ -1229,7 +1262,8 @@ elif pagina == "🗺️ Perfis Municipais":
                 ))
             fig_rad.update_layout(
                 polar=dict(radialaxis=dict(visible=True, range=[0,1])),
-                height=290,
+                height=440, margin=dict(t=40, b=10, l=70, r=70),
+                legend=dict(orientation="h", x=0.5, xanchor="center", y=-0.12, yanchor="top"),
             )
             grafico(fig_rad)
             if "taxa_padronizada" in perfil.columns:
